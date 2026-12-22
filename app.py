@@ -24,6 +24,28 @@ PARENT_FOLDER_ID_B2B = "1zv76d1pE-w_u7uv0p4cYiPGssboFfT6U"   # karty B2B - podfo
 # Dzięki cache aplikacja NIE odpytuje Google przy każdym kliknięciu/wpisaniu litery.
 CACHE_TTL = 600
 
+XPEL_STEALTH_CARD = {
+    "id": "1xmLZTCdE5H3Mfa2xIrHJXiXMetF3vUtR",
+    "name": "20251209_PPF_XPELStealth.pptx",
+}
+XPEL_STEALTH_PACKAGES = {
+    "PPF Full Body Xpel Stealth": "PPF Full Body",
+    "PPF Full Front Xpel Stealth": "PPF Full Front",
+}
+
+
+def pakiety_dla_stealth(uslugi, stealth, zapisany_pakiet):
+    """Przywróć zakres starszej oferty Stealth, w której zapisano pakiet innej folii."""
+    opcje = [u for u in uslugi if (u in XPEL_STEALTH_PACKAGES) == stealth]
+    if stealth and zapisany_pakiet not in opcje:
+        dostepne_zakresy = {XPEL_STEALTH_PACKAGES[u]: u for u in opcje}
+        zapisany_pakiet = next(
+            (u for zakres, u in dostepne_zakresy.items()
+             if str(zapisany_pakiet).startswith(zakres + " ")),
+            None,
+        )
+    return opcje, zapisany_pakiet
+
 # --- BAZA OPIEKUNÓW / HANDLOWCÓW ---
 # FALLBACK: używana TYLKO gdy w arkuszu nie ma zakładki "Handlowcy".
 # Docelowo handlowców edytujesz w arkuszu (zakładka "Handlowcy"), kolumny:
@@ -3617,7 +3639,11 @@ with tab_kreator:
         
             kategoria = st.selectbox("Kategoria", kategorie, index=_eidx(kategorie, ED.get('kategoria')))
             uslugi_kat = [u for u in df_cennik[df_cennik['Kategoria'] == kategoria]['Usługa'].unique() if str(u).strip() != ""]
-            pakiet = st.selectbox("Usługa", uslugi_kat, index=_eidx(uslugi_kat, ED.get('pakiet')))
+            stealth = f_brand == "XPEL (Folie Ochronne PPF)" and "stealth" in f_color.casefold()
+            uslugi_kat, zapisany_pakiet = pakiety_dla_stealth(uslugi_kat, stealth, ED.get('pakiet'))
+            if stealth and not uslugi_kat:
+                st.error("Brakuje pakietów XPEL Stealth w cenniku usług.")
+            pakiet = st.selectbox("Usługa", uslugi_kat, index=_eidx(uslugi_kat, zapisany_pakiet))
         
             _blad_cennika = None
             try:
@@ -3652,8 +3678,18 @@ with tab_kreator:
             st.markdown("---")
             st.write("💰 **Kalkulacja cenowa**")
         
-            cena_manual = st.number_input("Cena bazowa NETTO (PLN) - możesz edytować",
-                                          value=float(ED.get('cena_manual', cena_domyslna)), step=100.0)
+            konfiguracja_ceny = (f_brand, f_color, kategoria, pakiet, segment_final)
+            zapisana_konfiguracja = tuple(
+                ED.get(pole) for pole in ("f_brand", "f_color", "kategoria", "pakiet", "segment")
+            )
+            cena_poczatkowa = cena_domyslna
+            if konfiguracja_ceny == zapisana_konfiguracja:
+                cena_poczatkowa = ED.get('cena_manual', cena_domyslna)
+            cena_manual = st.number_input(
+                "Cena bazowa NETTO (PLN) - możesz edytować",
+                value=float(cena_poczatkowa), step=100.0,
+                key=f"cena_b2c:{ED.get('nr_o', '')}:{konfiguracja_ceny!r}",
+            )
             rabat = st.number_input("Rabat dla klienta (PLN)",
                                     value=float(ED.get('rabat', 0.0)), step=100.0)
             cena_koncowa = cena_manual - rabat
@@ -3685,7 +3721,7 @@ with tab_kreator:
 
         col_w1, col_w2 = st.columns([1, 3])
         with col_w1:
-            if st.button("🪄 GENERUJ TEKST WSTĘPU", disabled=not zalogowany):
+            if st.button("🪄 GENERUJ TEKST WSTĘPU", disabled=not zalogowany or not pakiet):
                 _autor_imie = "Adam Trepka"
                 _autor_stan = HANDLOWCY.get(_autor_imie, {}).get("stanowisko", "CEO It`s Wrap")
                 _folia_do_wstepu = f"{f_color} (na lakier: {paint_color})" if "Bezbarwne" in f_cat else f_color
@@ -3708,7 +3744,7 @@ with tab_kreator:
                              "Kliknij 'GENERUJ TEKST WSTĘPU', aby zobaczyć i poprawić treść przed ofertą.")
             )
 
-        if st.button("🔥 GENERUJ PEŁNĄ OFERTĘ PDF", disabled=not zalogowany):
+        if st.button("🔥 GENERUJ PEŁNĄ OFERTĘ PDF", disabled=not zalogowany or not pakiet):
             if 'ai_img' not in st.session_state:
                 st.error("Wizualizacja auta jest wymagana. Użyj przycisku w panelu bocznym!")
             else:
@@ -3823,8 +3859,8 @@ with tab_kreator:
                     elif f_brand == "XPEL (Folie Ochronne PPF)":
                         if "Ultimate" in f_color:
                             produkt = znajdz_szablon('xpelultimate') or znajdz_szablon('ultimate')
-                        elif "Stealth" in f_color:
-                            produkt = znajdz_szablon('xpelstealth') or znajdz_szablon('stealth')
+                        elif stealth:
+                            produkt = znajdz_szablon('xpelstealth') or znajdz_szablon('xpel_stealth') or XPEL_STEALTH_CARD
                         elif "Xtreme" in f_color:
                             produkt = znajdz_szablon('xpelxtreme') or znajdz_szablon('xtreme')
                         elif "Color" in f_cat:
