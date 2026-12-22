@@ -29,19 +29,37 @@ XPEL_STEALTH_CARD = {
     "name": "20251209_PPF_XPELStealth.pptx",
 }
 XPEL_STEALTH_PACKAGES = {
-    "PPF Full Body Xpel Stealth": "PPF Full Body",
-    "PPF Full Front Xpel Stealth": "PPF Full Front",
+    "PPF Full Body Xpel Stealth": "PPF Full Body Xpel Ultimate Plus",
+    "PPF Full Front Xpel Stealth": "PPF Full Front Xpel Ultimate Plus",
 }
+
+
+def dodaj_brakujace_ceny_stealth(cennik):
+    """Użyj ceny Ultimate Plus, gdy odczyt arkusza nie zawiera pozycji Stealth."""
+    nazwy_stealth = {nazwa.casefold(): nazwa for nazwa in XPEL_STEALTH_PACKAGES}
+    nazwy_ultimate = {ultimate.casefold(): stealth for stealth, ultimate in XPEL_STEALTH_PACKAGES.items()}
+    wiersze_ppf = cennik['Kategoria'].str.strip().str.casefold() == "ppf"
+    nazwy_uslug = cennik['Usługa'].str.split().str.join(" ").str.casefold()
+    wiersze_stealth = wiersze_ppf & nazwy_uslug.isin(nazwy_stealth)
+    cennik.loc[wiersze_stealth, 'Usługa'] = nazwy_uslug[wiersze_stealth].map(nazwy_stealth)
+
+    obecne = set(cennik.loc[wiersze_stealth, ['Kategoria', 'Usługa', 'Segment']].itertuples(index=False, name=None))
+    wiersze_ultimate = wiersze_ppf & nazwy_uslug.isin(nazwy_ultimate)
+    uzupelnienie = cennik.loc[wiersze_ultimate].copy()
+    uzupelnienie['Usługa'] = nazwy_uslug[wiersze_ultimate].map(nazwy_ultimate)
+    klucze = uzupelnienie[['Kategoria', 'Usługa', 'Segment']]
+    brakujace = [klucz not in obecne for klucz in klucze.itertuples(index=False, name=None)]
+    return pd.concat([cennik, uzupelnienie.loc[brakujace]], ignore_index=True)
+
 
 
 def pakiety_dla_stealth(uslugi, stealth, zapisany_pakiet):
     """Przywróć zakres starszej oferty Stealth, w której zapisano pakiet innej folii."""
     opcje = [u for u in uslugi if (u in XPEL_STEALTH_PACKAGES) == stealth]
     if stealth and zapisany_pakiet not in opcje:
-        dostepne_zakresy = {XPEL_STEALTH_PACKAGES[u]: u for u in opcje}
         zapisany_pakiet = next(
-            (u for zakres, u in dostepne_zakresy.items()
-             if str(zapisany_pakiet).startswith(zakres + " ")),
+            (u for u in opcje
+             if str(zapisany_pakiet).startswith(u.removesuffix(" Xpel Stealth") + " ")),
             None,
         )
     return opcje, zapisany_pakiet
@@ -1433,7 +1451,10 @@ def pobierz_cennik():
             w = w[:len(naglowki)]
         wiersze_ok.append(w)
 
-    return pd.DataFrame(wiersze_ok, columns=naglowki)
+    cennik = pd.DataFrame(wiersze_ok, columns=naglowki)
+    if {'Kategoria', 'Usługa', 'Segment'}.issubset(cennik.columns):
+        cennik = dodaj_brakujace_ceny_stealth(cennik)
+    return cennik
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner=False)
@@ -3637,12 +3658,15 @@ with tab_kreator:
                     )
                     kategorie = kategorie_wszystkie
         
+            stealth = f_brand == "XPEL (Folie Ochronne PPF)" and "stealth" in f_color.casefold()
+            if stealth:
+                kategorie_ppf = [k for k in kategorie_wszystkie if k.strip().casefold() == "ppf"]
+                kategorie = kategorie_ppf or kategorie
             kategoria = st.selectbox("Kategoria", kategorie, index=_eidx(kategorie, ED.get('kategoria')))
             uslugi_kat = [u for u in df_cennik[df_cennik['Kategoria'] == kategoria]['Usługa'].unique() if str(u).strip() != ""]
-            stealth = f_brand == "XPEL (Folie Ochronne PPF)" and "stealth" in f_color.casefold()
             uslugi_kat, zapisany_pakiet = pakiety_dla_stealth(uslugi_kat, stealth, ED.get('pakiet'))
             if stealth and not uslugi_kat:
-                st.error("Brakuje pakietów XPEL Stealth w cenniku usług.")
+                st.error("Cennik nie zwrócił pakietów PPF Stealth ani odpowiadających im pakietów Ultimate Plus.")
             pakiet = st.selectbox("Usługa", uslugi_kat, index=_eidx(uslugi_kat, zapisany_pakiet))
         
             _blad_cennika = None
